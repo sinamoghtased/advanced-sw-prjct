@@ -10,6 +10,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -21,6 +22,7 @@ import java.util.logging.Logger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /** Deleted pages in later requests, and many users at once (FR023, FR029 and the concurrency feature). */
 class ConcurrentUseApiTest {
@@ -28,10 +30,13 @@ class ConcurrentUseApiTest {
     private static final HttpClient client = HttpClient.newHttpClient();
     private static EngineServer server;
 
+    @TempDir
+    static Path stateDir;
+
     @BeforeAll
     static void start() throws Exception {
         Logger.getLogger("quickdex").setLevel(Level.WARNING);
-        server = EngineServer.start(0);
+        server = EngineServer.start(0, null, stateDir.resolve("shared.properties"));
     }
 
     @AfterAll

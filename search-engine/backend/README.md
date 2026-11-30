@@ -36,7 +36,10 @@ java -cp target/quickdex-engine.jar edu.utdallas.quickdex.MasterControl input.tx
 | ------- | ------- | ------- |
 | `PORT` (or the first argument) | `8080` | Port for the HTTP API |
 | `QUICKDEX_CORPUS` | [`corpus.txt`](src/main/resources/corpus.txt) | File of pages for the web index at startup: one per line, a URL then its description |
+| `QUICKDEX_STATE_FILE` | `quickdex-state.properties` in the working directory | Writable file for shared URL deletions and click counts. Use the same path across restarts and a persistent volume for containers. |
 | `QUICKDEX_ADMIN_KEY` | none (admin actions are open) | Secret that deleting a page (`DELETE /pages`) and setting a bid (`POST /bid`) need in the `X-Admin-Key` header. Always set it on a public server |
+
+On startup the server rebuilds the shared index from the corpus, skips deleted URLs and restores click counts. Manually adding a deleted URL makes it eligible again with zero clicks. Online searches skip deleted URLs. Bids and temporary indexes last for the current process.
 
 ## Design patterns
 

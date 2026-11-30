@@ -5,3 +5,7 @@
 .env
 .env.*
 !.env.example
+
+# Local Cyberminer runtime state
+quickdex-state.properties
+quickdex-state.properties.lock

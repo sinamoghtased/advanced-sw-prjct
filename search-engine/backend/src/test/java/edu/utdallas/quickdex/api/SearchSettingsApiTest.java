@@ -10,6 +10,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.logging.Level;
@@ -19,6 +20,7 @@ import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * NFR014 acceptance check: run the same query before and after changing each search setting,
@@ -36,10 +38,13 @@ class SearchSettingsApiTest {
     private static EngineServer server;
     private static String index;
 
+    @TempDir
+    static Path stateDir;
+
     @BeforeAll
     static void start() throws Exception {
         Logger.getLogger("quickdex").setLevel(Level.WARNING);
-        server = EngineServer.start(0);
+        server = EngineServer.start(0, null, stateDir.resolve("shared.properties"));
         String pages = A + " Java the programming language\\n"
                 + B + " java coffee beans from Indonesia\\n"
                 + C + " JAVA acronym for Just Another Vague Acronym\\n"

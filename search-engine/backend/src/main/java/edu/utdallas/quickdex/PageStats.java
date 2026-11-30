@@ -14,6 +14,14 @@ public final class PageStats {
     private final Map<String, Integer> clicks = new HashMap<>();
     private final Map<String, Integer> bids = new HashMap<>();
 
+    public PageStats() {
+    }
+
+    /** Seeds the click counters when reopening a shared collection. */
+    public PageStats(Map<String, Integer> savedClicks) {
+        clicks.putAll(savedClicks);
+    }
+
     /** Counts one click on a URL. A {@code null} URL is ignored. */
     public void recordClick(String url) {
         if (url != null) {

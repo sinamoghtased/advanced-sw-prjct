@@ -2,10 +2,12 @@ package edu.utdallas.quickdex.api;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import edu.utdallas.quickdex.Alphabetizer;
 import edu.utdallas.quickdex.Input;
 import edu.utdallas.quickdex.KwicEntry;
 import edu.utdallas.quickdex.MasterControl;
 import edu.utdallas.quickdex.Output;
+import edu.utdallas.quickdex.PageStats;
 import edu.utdallas.quickdex.PlacedEntry;
 import edu.utdallas.quickdex.QueueInputMedium;
 import edu.utdallas.quickdex.ResultOrder;
@@ -87,6 +89,7 @@ public final class EngineServer {
 
     private final HttpServer server;
     private final IndexSession webIndex;
+    private final SharedIndexFile stateFile;
     /** The key that admin actions need, or null if the server is open (local development). */
     private final String adminKey;
     private final ChangeStream changes = new ChangeStream();
@@ -115,7 +118,8 @@ public final class EngineServer {
         }
     }
 
-    private EngineServer(HttpServer server, IndexSession webIndex, String adminKey) {
+    private EngineServer(HttpServer server, IndexSession webIndex, String adminKey, SharedIndexFile stateFile) {
+        this.stateFile = stateFile;
         this.server = server;
         this.webIndex = webIndex;
         this.adminKey = adminKey == null || adminKey.isBlank() ? null : adminKey;
@@ -140,11 +144,23 @@ public final class EngineServer {
 
     /** Like {@link #start(int)}, with admin actions locked behind {@code adminKey} (open if null or blank). */
     public static EngineServer start(int port, String adminKey) throws IOException {
-        IndexSession web = buildWebIndex(loadCorpus());
-        EngineServer engine = new EngineServer(HttpServer.create(new InetSocketAddress(port), 0), web, adminKey);
-        engine.server.start();
-        LOG.log(Level.INFO, "web index ready: {0} pages, {1} entries", web.pages, web.entries);
-        return engine;
+        String file = System.getenv("QUICKDEX_STATE_FILE");
+        return start(port, adminKey, Path.of(file == null || file.isBlank() ? "quickdex-state.properties" : file));
+    }
+
+    static EngineServer start(int port, String adminKey, Path statePath) throws IOException {
+        String corpus = loadCorpus();
+        SharedIndexFile state = new SharedIndexFile(statePath);
+        try {
+            IndexSession web = buildWebIndex(corpus, state);
+            EngineServer engine = new EngineServer(HttpServer.create(new InetSocketAddress(port), 0), web, adminKey, state);
+            engine.server.start();
+            LOG.log(Level.INFO, "web index ready: {0} pages, {1} entries", web.pages, web.entries);
+            return engine;
+        } catch (IOException | RuntimeException e) {
+            state.close();
+            throw e;
+        }
     }
 
     private static String loadCorpus() throws IOException {
@@ -160,7 +176,7 @@ public final class EngineServer {
         }
     }
 
-    private static IndexSession buildWebIndex(String corpus) {
+    private static IndexSession buildWebIndex(String corpus, SharedIndexFile state) {
         Optional<String> problem = Input.validatePageContent(corpus);
         if (problem.isPresent()) {
             throw new IllegalArgumentException("The web corpus is not valid: " + problem.get());
@@ -172,20 +188,18 @@ public final class EngineServer {
         try {
             WebOutputMedium medium = new WebOutputMedium();
             QueueInputMedium queue = new QueueInputMedium();
-            IndexSession web = new IndexSession(new MasterControl(queue, medium), medium);
+            PageStats stats = new PageStats(state.savedClicks());
+            MasterControl control = new MasterControl(queue, medium, Alphabetizer.Order.CASE_INSENSITIVE, stats);
+            IndexSession web = new IndexSession(control, medium);
             web.queue = queue;
             List<String> lines = Arrays.stream(Input.splitLines(corpus)).filter(Input::isPage).toList();
             if (lines.size() < Input.splitLines(corpus).length) {
                 LOG.log(Level.WARNING, "skipped {0} corpus lines that are not valid pages",
                         Input.splitLines(corpus).length - lines.size());
             }
-            for (String line : lines) {
-                String url = Input.urlOf(line);
-                if (url != null) {
-                    web.urls.add(url);
-                }
-            }
-            queue.add(lines);
+            List<String> active = lines.stream().filter(line -> !state.isDeleted(Input.urlOf(line))).toList();
+            active.forEach(line -> web.urls.add(Input.urlOf(line)));
+            queue.add(active);
             MasterControl.RunSummary summary = web.control.run();
             web.pages = summary.linesIndexed();
             web.entries = summary.shifts();
@@ -205,6 +219,13 @@ public final class EngineServer {
     public void stop() {
         changes.close();
         server.stop(0);
+        synchronized (webIndex) {
+            try {
+                stateFile.close();
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
     }
 
     public static void main(String[] args) throws IOException {
@@ -283,6 +304,8 @@ public final class EngineServer {
         }
         int removed;
         synchronized (session) {
+            if (session == webIndex && session.urls.contains(url)
+                    && !persist(exchange, () -> stateFile.saveDeletion(url))) return;
             removed = session.control.delete(url);
             if (removed > 0) {
                 session.urls.remove(url);
@@ -296,6 +319,22 @@ public final class EngineServer {
         }
         send(exchange, 200, "application/json",
                 "{\"deleted\":" + removed + ",\"pages\":" + session.pages + ",\"entries\":" + session.entries + "}");
+    }
+
+    @FunctionalInterface
+    private interface StateWrite {
+        void run() throws IOException;
+    }
+
+    private static boolean persist(HttpExchange exchange, StateWrite write) throws IOException {
+        try {
+            write.run();
+            return true;
+        } catch (IOException e) {
+            LOG.log(Level.ERROR, "Could not save shared index state", e);
+            send(exchange, 503, "application/json", Json.error("Could not save the index change. Try again."));
+            return false;
+        }
     }
 
     /** Whether the request carries the admin key, or the server has none. */
@@ -321,7 +360,9 @@ public final class EngineServer {
             send(exchange, 400, "application/json", Json.error(problem.get()));
             return;
         }
-        long bid = parseLong(query(exchange).get("bid"), 0);
+        Map<String, String> params = query(exchange);
+        boolean online = "online".equals(params.get("source"));
+        long bid = parseLong(params.get("bid"), 0);
         if (bid < 0 || bid > MAX_BID) {
             send(exchange, 400, "application/json", Json.error("The bid must be between 0 and " + MAX_BID + "."));
             return;
@@ -331,17 +372,21 @@ public final class EngineServer {
         int rejected = 0;
         synchronized (web) {
             List<String> fresh = new ArrayList<>();
+            Set<String> freshUrls = new HashSet<>();
             for (String line : Input.splitLines(text)) {
                 if (!Input.isPage(line)) {
                     rejected++;
                     continue;
                 }
                 String url = Input.urlOf(line);
-                if (web.pages + fresh.size() < MAX_WEB_PAGES && web.urls.add(url)) {
+                if (online && stateFile.isDeleted(url)) continue;
+                if (web.pages + fresh.size() < MAX_WEB_PAGES && !web.urls.contains(url) && freshUrls.add(url)) {
                     fresh.add(line);
                 }
             }
             if (!fresh.isEmpty()) {
+                if (!persist(exchange, () -> stateFile.restorePages(freshUrls))) return;
+                web.urls.addAll(freshUrls);
                 web.queue.add(fresh);
                 if (bid > 0) {
                     fresh.forEach(line -> web.control.setBid(Input.urlOf(line), (int) bid));
@@ -573,8 +618,13 @@ public final class EngineServer {
                 send(exchange, 404, "application/json", Json.error("No indexed page has this URL."));
                 return;
             }
-            session.control.recordClick(url);
             clicks = session.control.clicks(url);
+            if (clicks < Integer.MAX_VALUE) {
+                int next = clicks + 1;
+                if (session == webIndex && !persist(exchange, () -> stateFile.saveClicks(url, next))) return;
+                session.control.recordClick(url);
+                clicks = next;
+            }
         }
         send(exchange, 200, "application/json", "{\"url\":" + Json.string(url) + ",\"clicks\":" + clicks + "}");
     }

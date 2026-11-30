@@ -41,6 +41,7 @@ export async function postToEngine<T>(path: string, body: string): Promise<Engin
 export async function getFromEngine<T>(
   path: string,
   params: Record<string, string>,
+  signal?: AbortSignal,
 ): Promise<EngineReply<T>> {
   const url = new URL(path, ENGINE_URL);
   for (const [name, value] of Object.entries(params)) {
@@ -48,7 +49,7 @@ export async function getFromEngine<T>(
   }
   let response: Response;
   try {
-    response = await fetch(url, { cache: "no-store" });
+    response = await fetch(url, { cache: "no-store", signal });
   } catch {
     return { ok: false, status: 503, error: OFFLINE_MESSAGE };
   }

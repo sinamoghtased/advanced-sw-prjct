@@ -4,6 +4,7 @@ import { AdminProvider, AdminToggle, ResultAdmin } from "@/components/admin";
 import LiveUpdates from "@/components/live-updates";
 import ResultLink from "@/components/result-link";
 import SearchBox from "@/components/search-box";
+import { searchPages } from "@/services/web-search";
 import { getFromEngine } from "@/services/engine/backend";
 import {
   type SearchResponse,
@@ -65,7 +66,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Searc
     return <Home index={index} settings={settings} />;
   }
 
-  const reply = await getFromEngine<SearchResponse>("/search", {
+  const reply = await searchPages({
     q: query,
     index,
     ...engineParams(settings),

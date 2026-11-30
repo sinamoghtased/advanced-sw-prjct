@@ -42,7 +42,7 @@ public final class MasterControl {
     private final Alphabetizer alphabetizer;
     private final Output output;
     private final SearchEngine searchEngine;
-    private final PageStats pageStats = new PageStats();
+    private final PageStats pageStats;
     private final LoggingMedium loggingMedium;
     private final List<ModelListener> listeners = new CopyOnWriteArrayList<>();
 
@@ -55,6 +55,11 @@ public final class MasterControl {
     }
 
     public MasterControl(InputMedium inputMedium, OutputMedium outputMedium, Alphabetizer.Order order) {
+        this(inputMedium, outputMedium, order, new PageStats());
+    }
+
+    public MasterControl(InputMedium inputMedium, OutputMedium outputMedium, Alphabetizer.Order order, PageStats pageStats) {
+        this.pageStats = pageStats;
         LineStorage lineStorage = new LineStorage();
         this.loggingMedium = new LoggingMedium(outputMedium);
         this.input = new Input(inputMedium, lineStorage);
