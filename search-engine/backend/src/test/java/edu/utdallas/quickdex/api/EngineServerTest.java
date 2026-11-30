@@ -10,6 +10,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -18,6 +19,7 @@ import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /** The web page's view of the engine: streaming updates, search, export, and errors. */
 class EngineServerTest {
@@ -25,10 +27,13 @@ class EngineServerTest {
     private static EngineServer server;
     private static final HttpClient client = HttpClient.newHttpClient();
 
+    @TempDir
+    static Path stateDir;
+
     @BeforeAll
     static void start() throws IOException {
         Logger.getLogger("quickdex").setLevel(Level.WARNING);
-        server = EngineServer.start(0);
+        server = EngineServer.start(0, null, stateDir.resolve("shared.properties"));
     }
 
     @AfterAll
@@ -189,7 +194,7 @@ class EngineServerTest {
 
     @Test
     void adminActionsNeedTheKeyWhenTheServerHasOne() throws Exception {
-        EngineServer locked = EngineServer.start(0, "s3cret");
+        EngineServer locked = EngineServer.start(0, "s3cret", stateDir.resolve("admin.properties"));
         try {
             String base = "http://localhost:" + locked.port();
             String url = URLEncoder.encode("https://en.wikipedia.org/wiki/Merge_sort", StandardCharsets.UTF_8);

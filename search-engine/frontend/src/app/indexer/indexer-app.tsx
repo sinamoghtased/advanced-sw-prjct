@@ -93,6 +93,8 @@ function reducer(state: IndexState, action: Action): IndexState {
 export default function IndexerApp() {
   const [text, setText] = useState("");
   const [inputError, setInputError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [addNotice, setAddNotice] = useState("");
   const [slowMotion, setSlowMotion] = useState(false);
   const [state, dispatch] = useReducer(reducer, initialState);
   const [query, setQuery] = useState("");
@@ -138,7 +140,39 @@ export default function IndexerApp() {
     };
   }, [query, state.status, state.indexId]);
 
+  async function addToSharedIndex() {
+    const problem = validate(text);
+    setInputError(problem);
+    setAddNotice("");
+    if (problem) return;
+
+    const lines = splitLines(text).filter(line => line.trim());
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setAdding(true);
+    try {
+      const response = await fetch("/api/pages", {
+        method: "POST", body: lines.join("\n"), signal: controller.signal,
+      });
+      if (!response.ok) {
+        setInputError(await errorMessage(response));
+        return;
+      }
+      const { added, rejected }: { added: number; rejected: number } = await response.json();
+      const skipped = lines.length - added - rejected;
+      const messages = [`Added ${added} ${added === 1 ? "page" : "pages"} to the shared index.`];
+      if (rejected) messages.push(`Invalid entries: ${rejected}. Each page needs a valid URL and description.`);
+      if (skipped) messages.push(`Skipped (URL already indexed or index full): ${skipped}.`);
+      setAddNotice(messages.join(" "));
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") setInputError("The connection to Cyberminer was lost. Try again.");
+    } finally {
+      setAdding(false);
+    }
+  }
+
   async function createIndex() {
+    setAddNotice("");
     const problem = validate(text);
     setInputError(problem);
     if (problem) return;
@@ -211,12 +245,14 @@ export default function IndexerApp() {
         </h2>
         <p className="text-sm text-zinc-600 dark:text-zinc-400">
           One entry per line. A web address at the start or end of a line becomes that
-          line&apos;s link.
+          line&apos;s link. To add a page to the shared Search index, include both its URL and a description.
         </p>
         <textarea
           value={text}
+          readOnly={adding}
           onChange={(e) => {
             setText(e.target.value);
+            setAddNotice("");
             if (inputError) setInputError(null);
           }}
           rows={9}
@@ -242,10 +278,18 @@ export default function IndexerApp() {
           <button
             type="button"
             onClick={() => void createIndex()}
-            disabled={building}
+            disabled={building || adding}
             className="flex h-11 items-center justify-center rounded-full bg-foreground px-6 text-sm font-medium text-background transition-colors hover:bg-[#383838] disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-[#ccc]"
           >
             {building ? "Creating index…" : "2. Create index"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void addToSharedIndex()}
+            disabled={building || adding}
+            className="h-11 rounded-full border border-black/[.12] px-6 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/[.2]"
+          >
+            {adding ? "Adding pages…" : "Add to shared index"}
           </button>
           <label className="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400">
             <input
@@ -258,6 +302,7 @@ export default function IndexerApp() {
             Slow motion: watch the index grow line by line
           </label>
         </div>
+        <p role="status" className="text-sm text-zinc-600 dark:text-zinc-400">{addNotice}</p>
       </section>
 
       {state.status !== "idle" && (

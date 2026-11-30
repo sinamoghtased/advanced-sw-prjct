@@ -9,6 +9,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -16,6 +17,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /** GET /events pushes engine changes to open pages. */
 class EventsApiTest {
@@ -25,9 +27,12 @@ class EventsApiTest {
     private static EngineServer server;
     private static final HttpClient client = HttpClient.newHttpClient();
 
+    @TempDir
+    static Path stateDir;
+
     @BeforeAll
     static void start() throws Exception {
-        server = EngineServer.start(0);
+        server = EngineServer.start(0, null, stateDir.resolve("shared.properties"));
     }
 
     @AfterAll
